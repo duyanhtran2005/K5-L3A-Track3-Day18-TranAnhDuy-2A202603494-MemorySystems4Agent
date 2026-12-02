@@ -5,7 +5,7 @@
 - Họ và tên: Trần Anh Duy
 - MSSV: 2A202603494
 - Link repo: [Repo cá nhân theo remote `origin`](https://github.com/duyanhtran2005/K5-L3A-Track3-Day18-TranAnhDuy-2A202603494-MemorySystems4Agent)
-- Phiên bản kiểm tra: bản làm việc CP1–CP5 dựa trên commit `fab9df1`. Ba log được tạo từ code trong bản làm việc này trước khi commit bài nộp.
+- Phiên bản kiểm tra: commit [`deefb22`](https://github.com/duyanhtran2005/K5-L3A-Track3-Day18-TranAnhDuy-2A202603494-MemorySystems4Agent/commit/deefb226a1c8e8028ccb4f783b75f25683540f59) chứa code CP1–CP5 và ba log.
 - Môi trường đã kiểm tra: Windows, Python 3.13.0, pytest 8.4.2, python-dotenv 1.0.1 và tabulate 0.9.0.
 
 Từ thư mục lab, các lệnh dưới đây dùng Python trong môi trường ảo trên Windows.
@@ -51,7 +51,7 @@ Conversations 1 | Training turns 16 | Recall questions 3
 | Baseline |                2580 |                     21222 |                 0.0000 |             0.0000 |                       0 |             0 |
 | Advanced |                2639 |                      8481 |                 1.0000 |             5.0000 |                     292 |             7 |
 
-Nguồn số liệu là [log benchmark](../../lab/results/benchmark.txt). Hai lần chạy bằng lệnh dưới đây cho output trùng nhau theo SHA-256. Kết quả đo trên bản làm việc hiện tại, trước khi tạo commit bài nộp.
+Nguồn số liệu là [log benchmark](../../lab/results/benchmark.txt). Hai lần chạy bằng lệnh dưới đây cho output trùng nhau theo SHA-256. Số liệu được lưu cùng code tại commit `deefb22`.
 
 ```powershell
 .\.venv\Scripts\python.exe lab/src/benchmark.py
@@ -101,7 +101,7 @@ Tự đối chiếu theo rubric được **98/100 cho phần bắt buộc** và 
 | C7 | 10/10 | Hai bảng đủ sáu chỉ số, có công thức recall và quality. |
 | C8 | 10/10 | Test spy xác nhận thứ tự và thread recall riêng. Hai lần benchmark cho log trùng nhau. |
 | C9 | 5/5 | Tám trường hợp kiểm tra cá nhân đạt, gồm bốn ca bổ sung cho nơi ở. |
-| C10 | 9/10 | Báo cáo và ba log khớp lần chạy trên bản làm việc trước khi commit. |
+| C10 | 9/10 | Báo cáo và ba log khớp lần chạy của code tại commit `deefb22`. |
 
 B1, B2 và B3 đều 0 điểm. Bài chạy offline.
 
