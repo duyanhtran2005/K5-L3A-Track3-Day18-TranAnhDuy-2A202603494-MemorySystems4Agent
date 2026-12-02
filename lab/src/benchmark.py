@@ -1,8 +1,15 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import json
+import os
 from pathlib import Path
+from statistics import mean
+from tempfile import TemporaryDirectory
 from typing import Any
+from unicodedata import normalize
+
+from tabulate import tabulate
 
 from agent_advanced import AdvancedAgent
 from agent_baseline import BaselineAgent
@@ -21,73 +28,142 @@ class BenchmarkRow:
 
 
 def load_conversations(path: Path) -> list[dict[str, Any]]:
-    """TODO CP4: read JSON conversations from disk."""
+    """Read the UTF-8 JSON list in its original order."""
 
-    raise NotImplementedError
+    with path.open(encoding="utf-8") as source:
+        conversations = json.load(source)
+    if not isinstance(conversations, list):
+        raise ValueError(f"Expected a JSON list of conversations in {path}")
+    return conversations
+
+
+def _matched_fraction(answer: str, expected: list[str]) -> float:
+    if not expected:
+        return 0.0
+    normalized_answer = normalize("NFC", answer).casefold()
+    matches = sum(
+        normalize("NFC", target).casefold() in normalized_answer for target in expected
+    )
+    return matches / len(expected)
 
 
 def recall_points(answer: str, expected: list[str]) -> float:
-    """TODO CP4: return 0 / 0.5 / 1 depending on how many expected facts appear."""
+    """Give one point for full recall and half a point for partial recall."""
 
-    raise NotImplementedError
+    fraction = _matched_fraction(answer, expected)
+    if fraction == 1.0:
+        return 1.0
+    return 0.5 if fraction > 0 else 0.0
 
 
 def heuristic_quality(answer: str, expected: list[str]) -> float:
-    """TODO CP4: add a lightweight quality score for offline mode."""
+    """Scale the fraction of expected strings found in an answer to 0–5."""
 
-    raise NotImplementedError
+    return 5 * _matched_fraction(answer, expected)
 
 
 def run_agent_benchmark(agent_name: str, agent, conversations: list[dict[str, Any]], config) -> BenchmarkRow:
-    """TODO CP4: evaluate one agent over many conversations.
+    """Measure sequential training and recall with one fresh thread per question."""
 
-    Pseudocode:
-    1. For each conversation: feed its turns, then immediately ask its recall questions.
-    2. Track `agent tokens only`.
-    3. Track `prompt tokens processed`.
-    4. Give EVERY recall question its own fresh thread. Include those turns in token totals.
-    5. Compute average recall and quality.
-    6. Record memory file growth and compaction count.
-    """
+    user_ids = {conversation["user_id"] for conversation in conversations}
+    initial_bytes = sum(agent.memory_file_size(user_id) for user_id in user_ids)
+    thread_ids = []
+    recalls = []
+    qualities = []
 
-    raise NotImplementedError
+    for conversation_index, conversation in enumerate(conversations):
+        user_id = conversation["user_id"]
+        training_thread = f"conversation-{conversation_index}"
+        thread_ids.append(training_thread)
+        for message in conversation["turns"]:
+            agent.reply(user_id, training_thread, message)
+
+        for recall_index, item in enumerate(conversation["recall_questions"]):
+            recall_thread = f"recall-{conversation_index}-{recall_index}"
+            thread_ids.append(recall_thread)
+            answer = agent.reply(user_id, recall_thread, item["question"])["response"]
+            expected = item["expected_contains"]
+            recalls.append(recall_points(answer, expected))
+            qualities.append(heuristic_quality(answer, expected))
+
+    return BenchmarkRow(
+        agent_name=agent_name,
+        agent_tokens_only=sum(agent.token_usage(thread_id) for thread_id in thread_ids),
+        prompt_tokens_processed=sum(agent.prompt_token_usage(thread_id) for thread_id in thread_ids),
+        recall_score=mean(recalls) if recalls else 0.0,
+        response_quality=mean(qualities) if qualities else 0.0,
+        memory_growth_bytes=sum(agent.memory_file_size(user_id) for user_id in user_ids) - initial_bytes,
+        compactions=sum(agent.compaction_count(thread_id) for thread_id in thread_ids),
+    )
 
 
 def format_rows(rows: list[BenchmarkRow]) -> str:
-    """TODO CP4: print a markdown table or tabulated output."""
+    """Render both agent rows with the six benchmark metrics."""
 
-    raise NotImplementedError
+    headers = (
+        "Agent",
+        "Agent tokens only",
+        "Prompt tokens processed",
+        "Cross-session recall",
+        "Response quality",
+        "Memory growth (bytes)",
+        "Compactions",
+    )
+    values = [
+        (
+            row.agent_name,
+            row.agent_tokens_only,
+            row.prompt_tokens_processed,
+            row.recall_score,
+            row.response_quality,
+            row.memory_growth_bytes,
+            row.compactions,
+        )
+        for row in rows
+    ]
+    return tabulate(values, headers=headers, tablefmt="pipe", floatfmt=".4f")
 
 
 def main() -> None:
-    """TODO CP4: run both benchmark suites.
+    """Run Standard and Stress offline, each with a clean state directory."""
 
-    Required benchmark sections:
-    - Standard benchmark from `lab/raw-data/conversations.json`
-    - Long-context stress benchmark from `lab/raw-data/advanced_long_context.json`
+    root = Path(__file__).resolve().parents[2]
+    suites = (
+        ("Standard", "conversations.json"),
+        ("Long-Context Stress", "advanced_long_context.json"),
+    )
 
-    Compare:
-    - Baseline
-    - Advanced
+    with TemporaryDirectory(prefix="day18-benchmark-") as workspace:
+        # load_config creates its state path. Keep that write inside this run.
+        previous_state = os.environ.get("LAB_STATE_DIR")
+        os.environ["LAB_STATE_DIR"] = workspace
+        try:
+            config = load_config(root)
+        finally:
+            if previous_state is None:
+                os.environ.pop("LAB_STATE_DIR", None)
+            else:
+                os.environ["LAB_STATE_DIR"] = previous_state
 
-    Keep the same output columns as listed in README.md:
-    - Agent tokens only
-    - Prompt tokens processed
-    - Cross-session recall
-    - Response quality
-    - Memory growth (bytes)
-    - Compactions
-    """
+        for title, filename in suites:
+            conversations = load_conversations(config.data_dir / filename)
+            turns = sum(len(conversation["turns"]) for conversation in conversations)
+            recalls = sum(len(conversation["recall_questions"]) for conversation in conversations)
 
-    config = load_config(Path(__file__).resolve().parents[2])
+            with TemporaryDirectory(dir=workspace) as state_dir:
+                suite_config = replace(config, state_dir=Path(state_dir))
+                baseline = BaselineAgent(suite_config, force_offline=True)
+                advanced = AdvancedAgent(suite_config, force_offline=True)
+                rows = [
+                    run_agent_benchmark("Baseline", baseline, conversations, suite_config),
+                    run_agent_benchmark("Advanced", advanced, conversations, suite_config),
+                ]
 
-    # TODO CP4:
-    # - load both datasets from root/lab/raw-data
-    # - use tempfile.TemporaryDirectory and dataclasses.replace for isolated suite state
-    # - initialize baseline and advanced agents with force_offline=True
-    # - run benchmarks
-    # - print comparison tables
-    raise NotImplementedError
+            print(f"## {title}")
+            print(f"Conversations {len(conversations)} | Training turns {turns} | Recall questions {recalls}")
+            print()
+            print(format_rows(rows))
+            print()
 
 
 if __name__ == "__main__":
